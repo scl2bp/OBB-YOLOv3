@@ -68,7 +68,7 @@ class yolo(nn.Module):
         for i in range(num_block):
             layers.append(DarknetBlock(2*in_planes))
         return nn.Sequential(*layers)
-    def forward(self,x, target=None):
+    def forward_raw(self, x):
         c3, c4, c5 = self.extractor(x)
         #pdb.set_trace()
         
@@ -96,7 +96,10 @@ class yolo(nn.Module):
         for i in range(7):
             x = self.predict_conv_list3[i](x)
         out3 = x                                                 
-        
+        return out1, out2, out3
+
+    def forward(self,x, target=None):
+        out1, out2, out3 = self.forward_raw(x)
         if target is None:
             detections = self.detection(out1,out2,out3)
             return detections

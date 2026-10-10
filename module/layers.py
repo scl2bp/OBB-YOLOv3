@@ -100,9 +100,13 @@ class loss_layer(nn.Module):
                                                                                                self.ignore_threshold,
                                                                                                self.num_classes)
       
-        tx, ty = tx.cuda(), ty.cuda()
-        tx1, ty1, tx2, ty2, tx3, ty3, tx4, ty4 = tx1.cuda(), ty1.cuda(), tx2.cuda(), ty2.cuda(), tx3.cuda(), ty3.cuda(), tx4.cuda(), ty4.cuda()
-        tconf, tcls = tconf.cuda(), tcls.long().cuda()
+        device = fms.device
+        tx, ty = tx.to(device), ty.to(device)
+        tx1, ty1, tx2, ty2, tx3, ty3, tx4, ty4 = (
+            tx1.to(device), ty1.to(device), tx2.to(device), ty2.to(device),
+            tx3.to(device), ty3.to(device), tx4.to(device), ty4.to(device)
+        )
+        tconf, tcls = tconf.to(device), tcls.long().to(device)
                                           
 
         loss_x = self.mse_loss(x[obj_mask==1], tx[obj_mask==1]) * self.lambda_xy

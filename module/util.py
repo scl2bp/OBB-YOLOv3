@@ -4,10 +4,10 @@ import numpy as np
 
 def predict_transform(fms, inp_dim, anchors, num_classes, cuda=False):
 
-    stride =  inp_dim // fms.size(2)
+    stride = inp_dim / fms.size(2)
     batch_size = fms.size(0)
     bbox_attrs = 11 + num_classes               
-    grid_size = inp_dim // stride               
+    grid_size = fms.size(2)
     anchors = [(a[0]/stride, a[1]/stride) for a in anchors]
     num_anchors = len(anchors)                 
   
@@ -24,18 +24,14 @@ def predict_transform(fms, inp_dim, anchors, num_classes, cuda=False):
     grid_len = np.arange(grid_size)
     a, b = np.meshgrid(grid_len,grid_len)
     
-    x_offset = torch.FloatTensor(a).view(-1,1)
-    y_offset = torch.FloatTensor(b).view(-1,1) 
+    x_offset = torch.as_tensor(a, dtype=fms.dtype, device=fms.device).view(-1,1)
+    y_offset = torch.as_tensor(b, dtype=fms.dtype, device=fms.device).view(-1,1) 
    
     x_y_offset = torch.cat((x_offset, y_offset), 1).repeat(1,num_anchors).view(-1,2).unsqueeze(0) 
    
     #log space transform height and the width
-    anchors = torch.FloatTensor(anchors).repeat(1,4)
+    anchors = torch.as_tensor(anchors, dtype=fms.dtype, device=fms.device).repeat(1,4)
     anchors = anchors.repeat(grid_size*grid_size,1).unsqueeze(0)
-    
-    if cuda:
-        x_y_offset = x_y_offset.cuda()
-        anchors = anchors.cuda()
     
     prediction[...,8:10] += x_y_offset  
     #prediction[...,0:8] = torch.exp(prediction[:,:,0:8])*anchors
@@ -91,26 +87,24 @@ def get_target( target, anchors, g_dim, ignore_threshold, num_classes):
     nA = len(anchors)
     num_classes = num_classes
     
-    ByteTensor = torch.cuda.ByteTensor if target.is_cuda else torch.ByteTensor
-    #FloatTensor = torch.cuda.FloatTensor if target.is_cuda else torch.FloatTensor
-    
-    obj_mask  = ByteTensor(bs, nA, g_dim, g_dim).fill_(0)
-    noobj_mask  = ByteTensor(bs, nA, g_dim, g_dim).fill_(1)
+    device = target.device
+    obj_mask  = torch.zeros(bs, nA, g_dim, g_dim, dtype=torch.bool, device=device)
+    noobj_mask  = torch.ones(bs, nA, g_dim, g_dim, dtype=torch.bool, device=device)
     
     
-    tx = torch.zeros(bs, nA, g_dim, g_dim)
-    ty = torch.zeros(bs, nA, g_dim, g_dim)
-    tx1 = torch.zeros(bs, nA, g_dim, g_dim)
-    ty1 = torch.zeros(bs, nA, g_dim, g_dim)
-    tx2 = torch.zeros(bs, nA, g_dim, g_dim)
-    ty2 = torch.zeros(bs, nA, g_dim, g_dim)
-    tx3 = torch.zeros(bs, nA, g_dim, g_dim)
-    ty3 = torch.zeros(bs, nA, g_dim, g_dim)
-    tx4 = torch.zeros(bs, nA, g_dim, g_dim)
-    ty4 = torch.zeros(bs, nA, g_dim, g_dim)
-    tconf = torch.zeros(bs, nA, g_dim, g_dim)
+    tx = torch.zeros(bs, nA, g_dim, g_dim, device=device)
+    ty = torch.zeros(bs, nA, g_dim, g_dim, device=device)
+    tx1 = torch.zeros(bs, nA, g_dim, g_dim, device=device)
+    ty1 = torch.zeros(bs, nA, g_dim, g_dim, device=device)
+    tx2 = torch.zeros(bs, nA, g_dim, g_dim, device=device)
+    ty2 = torch.zeros(bs, nA, g_dim, g_dim, device=device)
+    tx3 = torch.zeros(bs, nA, g_dim, g_dim, device=device)
+    ty3 = torch.zeros(bs, nA, g_dim, g_dim, device=device)
+    tx4 = torch.zeros(bs, nA, g_dim, g_dim, device=device)
+    ty4 = torch.zeros(bs, nA, g_dim, g_dim, device=device)
+    tconf = torch.zeros(bs, nA, g_dim, g_dim, device=device)
     #tcls = torch.zeros(bs, nA, g_dim, g_dim, num_classes)
-    tcls = torch.zeros(bs, nA, g_dim, g_dim)
+    tcls = torch.zeros(bs, nA, g_dim, g_dim, device=device)
     
     for b in range(bs):
         for t in range(target.shape[1]):
@@ -134,15 +128,17 @@ def get_target( target, anchors, g_dim, ignore_threshold, num_classes):
             gw = max(target[b,t,[0,2,4,6]]).item() * g_dim - min(target[b,t,[0,2,4,6]]).item() * g_dim
             gh = max(target[b,t,[1,3,5,7]]).item() * g_dim - min(target[b,t,[1,3,5,7]]).item() * g_dim
             # Get shape of gt box
-            gt_box = torch.FloatTensor(np.array([0, 0, gw, gh])).unsqueeze(0)
+            gt_box = torch.tensor([0, 0, gw, gh], dtype=torch.float32, device=device).unsqueeze(0)
             # Get shape of anchor box
-            anchor_shapes = torch.FloatTensor(np.concatenate((np.zeros((nA, 2)),
-                                                                  np.array(anchors)), 1))
+            anchor_shapes = torch.cat((
+                torch.zeros(nA, 2, device=device),
+                torch.as_tensor(anchors, dtype=torch.float32, device=device),
+            ), 1)
             # Calculate iou between gt and anchor shapes
             anch_ious = bbox_iou(gt_box, anchor_shapes)
 
             # Find the best matching anchor box
-            best_n = np.argmax(anch_ious)
+            best_n = int(torch.argmax(anch_ious).item())
     
             obj_mask[b, best_n, gj, gi] = 1
             noobj_mask[b, best_n, gj, gi] = 0
