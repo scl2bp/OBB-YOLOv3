@@ -73,7 +73,7 @@ def bbox_iou(box1, box2, x1y1x2y2=True):
     iou = inter_area / (b1_area + b2_area - inter_area + 1e-16)
     return iou
 
-def get_target( target, anchors, g_dim, ignore_threshold, num_classes):
+def get_target( target, anchors, g_dim, ignore_threshold, num_classes, anchor_groups=None, head_index=0):
     '''
         target:   ?, 50,11
         anchors: scaled anchors.   / stride
@@ -136,6 +136,20 @@ def get_target( target, anchors, g_dim, ignore_threshold, num_classes):
             ), 1)
             # Calculate iou between gt and anchor shapes
             anch_ious = bbox_iou(gt_box, anchor_shapes)
+
+            if anchor_groups is not None:
+                all_anchor_shapes = torch.cat((
+                    torch.zeros(sum(len(group) for group in anchor_groups), 2, device=device),
+                    torch.as_tensor(
+                        [anchor for group in anchor_groups for anchor in group],
+                        dtype=torch.float32,
+                        device=device,
+                    ),
+                ), 1)
+                all_anchor_ious = bbox_iou(gt_box, all_anchor_shapes)
+                best_scale = int(torch.argmax(all_anchor_ious).item()) // nA
+                if best_scale != head_index:
+                    continue
 
             # Prefer the best anchor that has not already been assigned in this cell.
             anchor_order = torch.argsort(anch_ious, descending=True)

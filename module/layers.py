@@ -47,11 +47,13 @@ class detect_layer(nn.Module):
         return prediction
     
 class loss_layer(nn.Module):
-    def __init__(self, anchors, img_size, num_classes):
+    def __init__(self, anchors, img_size, num_classes, anchor_groups=None, head_index=0):
         super(loss_layer, self).__init__()
         self.anchors = anchors
         self.num_anchors = len(anchors)
         self.num_classes = num_classes
+        self.anchor_groups = anchor_groups
+        self.head_index = head_index
         self.bbox_attrs = 11 + num_classes
         
         self.ignore_threshold = 0.5
@@ -95,10 +97,19 @@ class loss_layer(nn.Module):
         
       
             #  build target
-        obj_mask, noobj_mask, tx, ty, tx1, ty1, tx2, ty2,tx3, ty3,tx4, ty4, tconf, tcls = get_target(targets, scaled_anchors,
-                                                                                               fm_size,
-                                                                                               self.ignore_threshold,
-                                                                                               self.num_classes)
+        scaled_anchor_groups = [
+            [(anchor_width / stride, anchor_height / stride) for anchor_width, anchor_height in group]
+            for group in self.anchor_groups
+        ] if self.anchor_groups is not None else None
+        obj_mask, noobj_mask, tx, ty, tx1, ty1, tx2, ty2,tx3, ty3,tx4, ty4, tconf, tcls = get_target(
+            targets,
+            scaled_anchors,
+            fm_size,
+            self.ignore_threshold,
+            self.num_classes,
+            anchor_groups=scaled_anchor_groups,
+            head_index=self.head_index,
+        )
       
         device = fms.device
         tx, ty = tx.to(device), ty.to(device)

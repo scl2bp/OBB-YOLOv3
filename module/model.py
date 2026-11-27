@@ -59,9 +59,9 @@ class yolo(nn.Module):
         self.smooth_conv2 = conv_bn(256, 128, kernel=1, stride=1, padding=0)
         
         self.detection = detect_layer(anchors,input_dim,num_classes,use_cuda)
-        self.loss0 = loss_layer(anchors[0], input_dim, num_classes)
-        self.loss1 = loss_layer(anchors[1], input_dim, num_classes)
-        self.loss2 = loss_layer(anchors[2], input_dim, num_classes)
+        self.loss0 = loss_layer(anchors[0], input_dim, num_classes, anchors, 0)
+        self.loss1 = loss_layer(anchors[1], input_dim, num_classes, anchors, 1)
+        self.loss2 = loss_layer(anchors[2], input_dim, num_classes, anchors, 2)
         
     def _make_layer(self,in_planes,num_block,stride=1):
         layers = [conv_bn(in_planes,2*in_planes,kernel=3,stride=stride,padding=1)]

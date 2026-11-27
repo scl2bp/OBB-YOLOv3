@@ -26,3 +26,27 @@ def test_same_cell_targets_use_free_anchor_slots_instead_of_overwriting() -> Non
     assert obj_mask[0, :, 1, 1].sum().item() == 2
     assert classes[0, 0, 1, 1].item() == 0
     assert classes[0, 1, 1, 1].item() == 1
+
+
+def test_target_is_assigned_to_only_its_best_matching_scale() -> None:
+    target = torch.tensor([[_square_target(0.3, 0.2, 0)]], dtype=torch.float32)
+    anchor_groups = (
+        ((2, 2), (2, 2), (2, 2)),
+        ((1, 1), (1, 1), (1, 1)),
+        ((0.5, 0.5), (0.5, 0.5), (0.5, 0.5)),
+    )
+
+    assignments = [
+        get_target(
+            target,
+            anchors=anchor_groups[head_index],
+            g_dim=4,
+            ignore_threshold=0.5,
+            num_classes=4,
+            anchor_groups=anchor_groups,
+            head_index=head_index,
+        )[0].sum().item()
+        for head_index in range(len(anchor_groups))
+    ]
+
+    assert assignments == [0, 1, 0]
