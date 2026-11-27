@@ -1,0 +1,21 @@
+[project]
+name = "obb-yolov3"
+version = "0.1.0"
+description = "MIT-licensed OBB-YOLOv3 model and data utilities"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2.0",
+    "opencv-python>=4.10",
+    "pillow>=10",
+    "torch>=2.1",
+    "torchvision>=0.16",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["datasets*", "module*", "utils*"]
+namespaces = true
