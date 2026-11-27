@@ -72,7 +72,7 @@ def random_flip(img, boxes):
         img: (PIL.Image) randomly flipped image.
         boxes: (tensor) randomly flipped boxes.
     '''
-    if random.random() < 1:
+    if random.random() < 0.5:
         
         img = img.transpose(Image.FLIP_LEFT_RIGHT)
         w = img.width
@@ -102,7 +102,7 @@ def random_flip_updown(img, boxes):
         img: (PIL.Image) randomly flipped image.
         boxes: (tensor) randomly flipped boxes.
     '''
-    if random.random() < 1:
+    if random.random() < 0.5:
         img = img.transpose(Image.FLIP_TOP_BOTTOM)
         h = img.height
         boxes[:,[1,3,5,7]] = h - boxes[:,[1,3,5,7]]
@@ -144,18 +144,44 @@ def random_crop(img, boxes):
         if w <= img.size[0] and h <= img.size[1]:
             x = random.randint(0, img.size[0] - w)
             y = random.randint(0, img.size[1] - h)
+            shifted = boxes[:, :8].copy()
+            shifted[:, [0, 2, 4, 6]] -= x
+            shifted[:, [1, 3, 5, 7]] -= y
+            x_coordinates = shifted[:, [0, 2, 4, 6]]
+            y_coordinates = shifted[:, [1, 3, 5, 7]]
+            fully_inside = (
+                (x_coordinates.min(axis=1) >= 0)
+                & (x_coordinates.max(axis=1) <= w)
+                & (y_coordinates.min(axis=1) >= 0)
+                & (y_coordinates.max(axis=1) <= h)
+            )
+            intersects = (
+                (x_coordinates.max(axis=1) >= 0)
+                & (x_coordinates.min(axis=1) <= w)
+                & (y_coordinates.max(axis=1) >= 0)
+                & (y_coordinates.min(axis=1) <= h)
+            )
+            if np.any(intersects & ~fully_inside):
+                continue
             success = True
             break
 
     # Fallback
     if not success:
-        w = h = min(img.size[0], img.size[1])
-        x = (img.size[0] - w) // 2
-        y = (img.size[1] - h) // 2
+        w, h = img.size
+        x = y = 0
     img = img.crop((x, y, x+w, y+h))
-    boxes[:,:8] -= np.array([x,y,x,y,x,y,x,y])
-    boxes[:,[0,2,4,6]] = boxes[:,[0,2,4,6]].clip(min=0, max=w-1)
-    boxes[:,[1,3,5,7]] = boxes[:,[1,3,5,7]].clip(min=0, max=h-1)
+    boxes = boxes.copy()
+    boxes[:, :8] -= np.array([x, y, x, y, x, y, x, y])
+    x_coordinates = boxes[:, [0, 2, 4, 6]]
+    y_coordinates = boxes[:, [1, 3, 5, 7]]
+    fully_inside = (
+        (x_coordinates.min(axis=1) >= 0)
+        & (x_coordinates.max(axis=1) <= w)
+        & (y_coordinates.min(axis=1) >= 0)
+        & (y_coordinates.max(axis=1) <= h)
+    )
+    boxes = boxes[fully_inside]
     
     boxes[:,8] = boxes[:,[0,2,4,6]].sum(1) / 4.
     boxes[:,9] = boxes[:,[1,3,5,7]].sum(1) / 4.

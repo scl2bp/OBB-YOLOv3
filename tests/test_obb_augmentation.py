@@ -1,0 +1,53 @@
+import numpy as np
+from PIL import Image
+
+from datasets import augmentation
+
+
+def _box(x1, y1, x2, y2):
+    return np.array([[
+        x1, y1, x2, y1, x2, y2, x1, y2,
+        (x1 + x2) / 2, (y1 + y2) / 2, 1,
+    ]], dtype=np.float64)
+
+
+def _force_crop(monkeypatch):
+    monkeypatch.setattr(augmentation.random, "uniform", lambda low, high: 0.9 if high == 1.0 else 1.0)
+    monkeypatch.setattr(augmentation.random, "random", lambda: 0.75)
+    monkeypatch.setattr(augmentation.random, "randint", lambda low, high: high)
+
+
+def test_flips_can_leave_image_and_boxes_unchanged(monkeypatch):
+    pixels = np.arange(100 * 100 * 3, dtype=np.uint8).reshape(100, 100, 3)
+    image = Image.fromarray(pixels)
+    boxes = _box(10, 10, 20, 20)
+    monkeypatch.setattr(augmentation.random, "random", lambda: 0.75)
+
+    flipped_image, flipped_boxes = augmentation.random_flip(image.copy(), boxes.copy())
+    flipped_image, flipped_boxes = augmentation.random_flip_updown(flipped_image, flipped_boxes)
+
+    np.testing.assert_array_equal(np.asarray(flipped_image), pixels)
+    np.testing.assert_allclose(flipped_boxes, boxes)
+
+
+def test_crop_drops_fully_outside_boxes_without_clipping_inside_boxes(monkeypatch):
+    _force_crop(monkeypatch)
+    image = Image.new("RGB", (100, 100))
+    boxes = np.concatenate((_box(0, 20, 4, 25), _box(20, 20, 40, 40)))
+
+    cropped_image, cropped_boxes = augmentation.random_crop(image, boxes)
+
+    assert cropped_image.size == (95, 95)
+    assert len(cropped_boxes) == 1
+    np.testing.assert_allclose(cropped_boxes[0, :8], [15, 15, 35, 15, 35, 35, 15, 35])
+
+
+def test_crop_falls_back_to_full_image_for_partially_cropped_boxes(monkeypatch):
+    _force_crop(monkeypatch)
+    image = Image.new("RGB", (100, 100))
+    boxes = _box(2, 20, 12, 30)
+
+    cropped_image, cropped_boxes = augmentation.random_crop(image, boxes)
+
+    assert cropped_image.size == image.size
+    np.testing.assert_allclose(cropped_boxes, boxes)
