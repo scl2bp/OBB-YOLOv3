@@ -137,8 +137,14 @@ def get_target( target, anchors, g_dim, ignore_threshold, num_classes):
             # Calculate iou between gt and anchor shapes
             anch_ious = bbox_iou(gt_box, anchor_shapes)
 
-            # Find the best matching anchor box
-            best_n = int(torch.argmax(anch_ious).item())
+            # Prefer the best anchor that has not already been assigned in this cell.
+            anchor_order = torch.argsort(anch_ious, descending=True)
+            best_n = int(anchor_order[0].item())
+            for anchor_index in anchor_order:
+                candidate = int(anchor_index.item())
+                if not obj_mask[b, candidate, gj, gi].item():
+                    best_n = candidate
+                    break
     
             obj_mask[b, best_n, gj, gi] = 1
             noobj_mask[b, best_n, gj, gi] = 0
