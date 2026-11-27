@@ -130,7 +130,7 @@ class ListDataset(Dataset):
             input_img, boxes = random_flip(input_img, boxes)
             input_img, boxes = random_flip_updown(input_img, boxes)
             input_img, boxes = random_crop(input_img, boxes)
-            input_img, boxes = resize(input_img, boxes,self.img_shape)
+        input_img, boxes = resize(input_img, boxes, self.img_shape)
             
 #        
 #        

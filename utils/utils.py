@@ -125,72 +125,64 @@ def bbox_iou_numpy(box1, box2):
 
     return intersection / ua
 
+def _polygon_iou(box1, box2):
+    if torch.is_tensor(box1):
+        box1 = box1.detach().cpu().numpy()
+    if torch.is_tensor(box2):
+        box2 = box2.detach().cpu().numpy()
+    polygon1 = cv2.convexHull(np.asarray(box1, dtype=np.float32).reshape(-1, 1, 2))
+    polygon2 = cv2.convexHull(np.asarray(box2, dtype=np.float32).reshape(-1, 1, 2))
+    area1 = cv2.contourArea(polygon1)
+    area2 = cv2.contourArea(polygon2)
+    if area1 <= 0 or area2 <= 0:
+        return 0.0
+    intersection, _ = cv2.intersectConvexConvex(polygon1, polygon2)
+    union = area1 + area2 - intersection
+    return intersection / union if union > 0 else 0.0
+
+
 def non_max_suppression(prediction, num_classes, conf_thres=0.5, nms_thres=0.4):
-    """
-       ?, 10647,13      0-7 coors ;  8-9 center coor; 10 conf;  11-> classes;
-    
-    Removes detections with lower object confidence score than 'conf_thres' and performs
-    Non-Maximum Suppression to further filter detections.
-    Returns detections with shape:
-        (x1, y1, x2, y2, object_conf, class_score, class_pred)
-    """
-    # From (xi, yi) i=4 to (x1, y1, x2, y2)
-#    shape = (prediction.shape[0], prediction.shape[1], 4)
-#    box_4bit = torch.zeros(shape)
-#    for i in range(prediction.shape[0]):
-#        
-#        box_4bit[i] = change_box_order(prediction[i][:, :8], order='xiyi2xyxy')
-#        
-#    prediction = torch.cat((prediction, box_4bit.cuda()), 2)  ###14:18  4bit boxes
-    
-    
     output = [None] * len(prediction)
-    
+
     for image_i, image_pred in enumerate(prediction):
-        # Filter out confidence scores below threshold
-        conf_mask = (image_pred[:, 10] >= conf_thres).squeeze()
-        image_pred = image_pred[conf_mask]
-        # If none are remaining => process next image
-        if not image_pred.size(0):
+        class_scores = image_pred[:, 11:11 + num_classes]
+        class_conf, class_pred = torch.max(class_scores, 1, keepdim=True)
+        scores = image_pred[:, 10:11] * class_conf
+        conf_mask = scores[:, 0] >= conf_thres
+        if not conf_mask.any():
             continue
-#        
-        # Get score and class with highest confidence
-        class_conf, class_pred = torch.max(image_pred[:, 10:10 + num_classes], 1,  keepdim=True)
-        # Detections ordered as (xi, yi, obj_conf, class_conf, class_pred)
-        detections = torch.cat((image_pred[:, [0,1,2,3,4,5,6,7,10]], class_conf.float(), class_pred.float()), 1)
-#        
-        # Iterate through all predicted classes
-        unique_labels = detections[:, -1].cpu().unique()    
-        if prediction.is_cuda:
-            unique_labels = unique_labels.cuda()
-        for c in unique_labels:
-            # Get the detections with the particular class
-            detections_class = detections[detections[:, -1] == c]
-            # Sort the detections by maximum objectness confidence
-            _, conf_sort_index = torch.sort(detections_class[:, 8], descending=True)
-            detections_class = detections_class[conf_sort_index]  ###?, 10
-            boxes_4bit = change_box_order(detections_class[:, :8], order='xiyi2xyxy')
-            if detections_class.is_cuda:
-                boxes_4bit = boxes_4bit.cuda()
-            detections_class = torch.cat((detections_class, boxes_4bit), 1)  ####  0-7 8bit coors;   8 obj_conf; 9 class_conf; 10class_pred; 11-14: 4bit coor
-            # Perform non-maximum suppression
+
+        detections = torch.cat((
+            image_pred[conf_mask, :8],
+            image_pred[conf_mask, 10:11],
+            class_conf[conf_mask].float(),
+            class_pred[conf_mask].float(),
+        ), 1)
+
+        for class_id in detections[:, 10].unique():
+            detections_class = detections[detections[:, 10] == class_id]
+            combined_scores = detections_class[:, 8] * detections_class[:, 9]
+            detections_class = detections_class[torch.argsort(combined_scores, descending=True)]
+
+            keep_indices = list(range(detections_class.size(0)))
             max_detections = []
-            while detections_class.size(0):
-                # Get detection with highest confidence and save as max detection
-                max_detections.append(detections_class[0].unsqueeze(0))
-                # Stop if we're at the last detection
-                if len(detections_class) == 1:
-                    break
-                # Get the IOUs for all boxes with lower confidence
-                ious = bbox_iou(max_detections[-1][:, 11:], detections_class[1:, 11:])
-                #print(max_detections[-1][11:], '***', detections_class[1:, 11:])
-             
-                # Remove detections with IoU >= NMS threshold
-                detections_class = detections_class[1:][ious < nms_thres]
-               
-            max_detections = torch.cat(max_detections).data
-                #Add max detections to outputs
-            output[image_i] = max_detections if output[image_i] is None else torch.cat((output[image_i], max_detections))
+            while keep_indices:
+                selected_index = keep_indices.pop(0)
+                selected = detections_class[selected_index]
+                max_detections.append(selected.unsqueeze(0))
+                keep_indices = [
+                    index for index in keep_indices
+                    if _polygon_iou(selected[:8], detections_class[index, :8]) < nms_thres
+                ]
+
+            detections_class = torch.cat(max_detections)
+            boxes_4bit = change_box_order(detections_class[:, :8], order='xiyi2xyxy')
+            detections_class = torch.cat((detections_class, boxes_4bit.to(detections_class.device)), 1)
+            output[image_i] = (
+                detections_class
+                if output[image_i] is None
+                else torch.cat((output[image_i], detections_class))
+            )
     return output
         
 

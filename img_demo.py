@@ -36,20 +36,18 @@ opt = parser.parse_args()
 print(opt)
 
 device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-cuda = True if torch.cuda.is_available else False
+cuda = device.type == 'cuda'
 os.makedirs('output', exist_ok=True)
 
 
 
 cfg = Dota_config
 
-model = yolov3(cfg['img_shape'], cfg['anchors'], cfg['num_classes']).to(device)
+model = yolov3(cfg['img_shape'], cfg['anchors'], cfg['num_classes'], cuda=cuda).to(device)
 checkpoint = torch.load(r'./checkpoints/%s'%(cfg['save_name']))
 model.load_state_dict(checkpoint['weights'])
 print('loading model weights success')
 
-if cuda:
-    model.cuda()    
 model.eval()
 
 transform = transforms.Compose([
@@ -68,11 +66,10 @@ imgs = []           # Stores image paths
 img_detections = [] # Stores detections for each image index
 
 print ('\nPerforming object detection: %d samples...'% len(dataloader))
-Tensor = torch.cuda.FloatTensor if cuda else torch.FloatTensor
 prev_time = time.time()
 
 for batch_i, (image_path, input_img) in enumerate(dataloader):
-    img = input_img.float().cuda()
+    img = input_img.float().to(device)
     with torch.no_grad():
         detections = model(img)  ### 8 + 2 + 1 + cls
         detections = non_max_suppression(detections, cfg["num_classes"], conf_thres=opt.conf_thres, nms_thres=opt.nms_thres)

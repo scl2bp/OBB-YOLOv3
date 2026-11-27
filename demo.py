@@ -35,14 +35,14 @@ opt = parser.parse_args()
 print(opt)
 
 device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-cuda = True if torch.cuda.is_available else False
+cuda = device.type == 'cuda'
 os.makedirs('output', exist_ok=True)
 
 
 
 cfg = Dota_config
 
-model = yolov3(cfg['img_shape'], cfg['anchors'], cfg['num_classes']).to(device)
+model = yolov3(cfg['img_shape'], cfg['anchors'], cfg['num_classes'], cuda=cuda).to(device)
 checkpoint = torch.load(r'./checkpoints/%s'%(cfg['save_name']))
 model.load_state_dict(checkpoint['weights'])
 print('loading model weights success')
@@ -64,12 +64,11 @@ imgs = []           # Stores image paths
 img_detections = [] # Stores detections for each image index
 
 print ('\nPerforming object detection: %d samples...'%len(dataloader))
-Tensor = torch.cuda.FloatTensor if cuda else torch.FloatTensor
 prev_time = time.time()
 
 for batch_i, (img_paths, input_imgs) in enumerate(dataloader):
     # Configure input
-    input_imgs = input_imgs.type(Tensor)
+    input_imgs = input_imgs.to(device)
 
     # Get detections
     with torch.no_grad():
