@@ -10,9 +10,10 @@ from module.rotated import (
     corners_to_rboxes,
     flatten_levels,
     probiou,
+    rotated_iou,
 )
 from module.util import rectangular_corners
-from utils.utils import non_max_suppression
+from utils.utils import _polygon_iou, non_max_suppression
 
 IMG_SIZE = 128
 
@@ -60,6 +61,52 @@ def test_probiou_gradients_are_finite_including_exact_match() -> None:
     (1 - probiou(predicted, target)).sum().backward()
     assert torch.isfinite(predicted.grad).all()
     assert predicted.grad[1].abs().sum() > 0
+
+
+def test_rotated_iou_matches_polygon_intersection_reference() -> None:
+    generator = torch.Generator().manual_seed(0)
+    first = torch.cat((
+        torch.rand(64, 2, generator=generator) * 40 + 30,
+        torch.rand(64, 2, generator=generator) * 30 + 4,
+        (torch.rand(64, 1, generator=generator) - 0.5) * 2 * math.pi,
+    ), dim=1)
+    second = first + torch.cat((
+        (torch.rand(64, 2, generator=generator) - 0.5) * 30,
+        (torch.rand(64, 2, generator=generator) - 0.5) * 8,
+        (torch.rand(64, 1, generator=generator) - 0.5) * 2,
+    ), dim=1)
+    special = torch.tensor([
+        [[50.0, 50.0, 20.0, 10.0, 0.3], [50.0, 50.0, 20.0, 10.0, 0.3]],
+        [[50.0, 50.0, 20.0, 10.0, 0.3], [50.0, 50.0, 10.0, 20.0, 0.3 + math.pi / 2]],
+        [[50.0, 50.0, 20.0, 10.0, 0.3], [150.0, 50.0, 20.0, 10.0, 0.3]],
+        [[50.0, 50.0, 30.0, 30.0, 0.0], [52.0, 49.0, 6.0, 4.0, 1.0]],
+        [[50.0, 50.0, 20.0, 20.0, 0.0], [60.0, 50.0, 20.0, 20.0, 0.0]],
+    ])
+    first = torch.cat((first, special[:, 0]))
+    second = torch.cat((second, special[:, 1]))
+    expected = torch.tensor([
+        _polygon_iou(a.tolist(), b.tolist())
+        for a, b in zip(rectangular_corners(first), rectangular_corners(second))
+    ])
+    torch.testing.assert_close(rotated_iou(first, second), expected, atol=1e-4, rtol=0)
+    torch.testing.assert_close(rotated_iou(special[:, 0], special[:, 1]), torch.tensor([1.0, 1.0, 0.0, 24 / 900, 1 / 3]), atol=1e-4, rtol=0)
+
+
+def test_rotated_iou_sees_square_rotation_and_has_finite_gradients() -> None:
+    square = torch.tensor([[40.0, 40.0, 20.0, 20.0, 0.0]])
+    turned = torch.tensor([[40.0, 40.0, 20.0, 20.0, math.pi / 8]], requires_grad=True)
+    assert probiou(turned, square).item() > 0.999
+    assert rotated_iou(turned, square).item() < 0.9
+    (1 - rotated_iou(turned, square)).sum().backward()
+    assert torch.isfinite(turned.grad).all() and turned.grad[0, 4] > 0
+
+    predicted = torch.tensor([
+        [40.0, 40.0, 20.0, 10.0, 0.2], [40.0, 40.0, 20.0, 10.0, 0.0], [90.0, 40.0, 20.0, 10.0, 0.0], [41.0, 39.0, 18.0, 12.0, 0.1],
+    ], requires_grad=True)
+    target = torch.tensor([[40.0, 40.0, 20.0, 10.0, 0.2], [40.0, 40.0, 20.0, 10.0, math.pi / 2], [40.0, 40.0, 20.0, 10.0, 0.0], [40.0, 40.0, 20.0, 10.0, 0.0]])
+    (1 - rotated_iou(predicted, target)).sum().backward()
+    assert torch.isfinite(predicted.grad).all()
+    assert predicted.grad[3].abs().sum() > 0
 
 
 def test_corners_round_trip_to_rotated_boxes() -> None:

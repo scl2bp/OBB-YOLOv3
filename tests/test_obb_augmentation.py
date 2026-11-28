@@ -83,3 +83,25 @@ def test_crop_falls_back_to_full_image_for_partially_cropped_boxes(monkeypatch):
 
     assert cropped_image.size == image.size
     np.testing.assert_allclose(cropped_boxes, boxes)
+
+
+def test_crop_keeps_boxes_that_already_cross_the_image_border(monkeypatch):
+    _force_crop(monkeypatch)
+    image = Image.new("RGB", (100, 100))
+    boxes = _box(90, 90, 110, 110)
+
+    cropped_image, cropped_boxes = augmentation.random_crop(image, boxes)
+
+    assert cropped_image.size == (95, 95)
+    np.testing.assert_allclose(cropped_boxes[0, :8], [85, 85, 105, 85, 105, 105, 85, 105])
+
+
+def test_crop_fallback_keeps_border_crossing_boxes_it_would_cut(monkeypatch):
+    _force_crop(monkeypatch)
+    image = Image.new("RGB", (100, 100))
+    boxes = _box(-10, 20, 10, 30)
+
+    cropped_image, cropped_boxes = augmentation.random_crop(image, boxes)
+
+    assert cropped_image.size == image.size
+    np.testing.assert_allclose(cropped_boxes, boxes)

@@ -6,6 +6,8 @@ Clean-room implementation from published descriptions, not from third-party code
 - Positives inside the box and near its center, smallest-area tie break: Tian et al., FCOS, arXiv:1904.01355.
 - Decoupled per-level head and IoU-weighted class targets: Ge et al., YOLOX, arXiv:2107.08430.
 - Low-prior classification bias initialization: Lin et al., RetinaNet, arXiv:1708.02002.
+- Exact rotated IoU as a regression loss: Zhou et al., arXiv:1908.03851; the convex-polygon intersection
+  below is derived from elementary geometry (vertex collection, angular sort, shoelace area).
 """
 import math
 
@@ -55,6 +57,64 @@ def probiou(boxes1, boxes2, eps=1e-7):
     bhattacharyya = mahalanobis / 8 + 0.5 * torch.log(determinant / (determinant1 * determinant2).sqrt())
     hellinger = (1 - torch.exp(-bhattacharyya.clamp(min=0, max=100)) + eps).sqrt()
     return 1 - hellinger
+
+
+def _inside_rectangles(points, corners, eps):
+    """Whether (N, K, 2) points lie in (N, 4, 2) rectangles given by consecutive corners."""
+    origin = corners[:, None, 0]
+    edges = (corners[:, None, 1] - origin, corners[:, None, 3] - origin)
+    offsets = points - origin
+    inside = torch.ones(points.shape[:2], dtype=torch.bool, device=points.device)
+    for edge in edges:
+        length = edge.square().sum(dim=-1)
+        projection = (offsets * edge).sum(dim=-1)
+        inside &= (projection >= -eps * length) & (projection <= (1 + eps) * length)
+    return inside
+
+
+def rotated_iou(boxes1, boxes2, eps=1e-6):
+    """Exact, differentiable IoU between paired (N, 5) rotated rectangles.
+
+    The intersection of two convex polygons is convex, and its vertices are the corners of each
+    rectangle inside the other plus the crossings of their edges. Sorting those vertices by angle
+    around their mean orders the polygon, and the shoelace formula gives its area.
+    """
+    corners1 = rectangular_corners(boxes1).reshape(-1, 4, 2)
+    corners2 = rectangular_corners(boxes2).reshape(-1, 4, 2)
+    starts1, directions1 = corners1[:, :, None], (corners1.roll(-1, dims=1) - corners1)[:, :, None]
+    starts2, directions2 = corners2[:, None], (corners2.roll(-1, dims=1) - corners2)[:, None]
+    gap = starts2 - starts1
+    denominator = directions1[..., 0] * directions2[..., 1] - directions1[..., 1] * directions2[..., 0]
+    scale = directions1.norm(dim=-1) * directions2.norm(dim=-1)
+    crossing = denominator.abs() > eps * scale
+    denominator = torch.where(crossing, denominator, torch.ones_like(denominator))
+    along1 = (gap[..., 0] * directions2[..., 1] - gap[..., 1] * directions2[..., 0]) / denominator
+    along2 = (gap[..., 0] * directions1[..., 1] - gap[..., 1] * directions1[..., 0]) / denominator
+    crossing = crossing & (along1 >= 0) & (along1 <= 1) & (along2 >= 0) & (along2 <= 1)
+    crossings = (starts1 + along1[..., None] * directions1).flatten(1, 2)
+
+    vertices = torch.cat((corners1, corners2, crossings), dim=1)
+    valid = torch.cat((
+        _inside_rectangles(corners1, corners2, eps),
+        _inside_rectangles(corners2, corners1, eps),
+        crossing.flatten(1),
+    ), dim=1)
+    count = valid.sum(dim=1, keepdim=True)
+    with torch.no_grad():
+        center = (vertices * valid[..., None]).sum(dim=1, keepdim=True) / count.clamp(min=1)[..., None]
+        relative = vertices - center
+        angles = torch.atan2(relative[..., 1], relative[..., 0])
+        order = torch.where(valid, angles, torch.full_like(angles, 4.0)).argsort(dim=1)
+    ordered = vertices.gather(1, order[..., None].expand(-1, -1, 2)) - center
+    ordered_valid = valid.gather(1, order)
+    # Repeat the first vertex over invalid slots so they add zero area and close the polygon.
+    ordered = torch.where(ordered_valid[..., None], ordered, ordered[:, :1])
+    following = ordered.roll(-1, dims=1)
+    area = 0.5 * (ordered[..., 0] * following[..., 1] - ordered[..., 1] * following[..., 0]).sum(dim=1).abs()
+    intersection = torch.where(count.squeeze(1) >= 3, area, torch.zeros_like(area))
+    area1 = boxes1[:, 2] * boxes1[:, 3]
+    area2 = boxes2[:, 2] * boxes2[:, 3]
+    return intersection / (area1 + area2 - intersection).clamp(min=eps)
 
 
 def _level_grid(height, width, stride, dtype, device):
@@ -145,12 +205,15 @@ def assign_targets(targets, cells, strides, img_size, center_radius=2.5, size_pe
 
 
 class RotatedDetectionLoss(nn.Module):
-    NAMES = ("iou", "corner", "obj", "cls", "positives")
+    NAMES = ("iou", "riou", "corner", "obj", "cls", "positives")
 
-    def __init__(self, num_classes, iou_weight=5.0, corner_weight=1.0, center_radius=2.5, size_per_stride=4.0):
+    def __init__(
+        self, num_classes, iou_weight=5.0, rotated_iou_weight=5.0, corner_weight=1.0, center_radius=2.5, size_per_stride=4.0,
+    ):
         super().__init__()
         self.num_classes = num_classes
         self.iou_weight = iou_weight
+        self.rotated_iou_weight = rotated_iou_weight
         self.corner_weight = corner_weight
         self.center_radius = center_radius
         self.size_per_stride = size_per_stride
@@ -170,19 +233,28 @@ class RotatedDetectionLoss(nn.Module):
             matched = target_boxes[positive]
             overlap = probiou(predicted, matched)
             loss_iou = (1 - overlap).sum() / normalizer
+            # ProbIoU ignores the angle of squares and circles; the exact IoU does not.
+            exact = rotated_iou(predicted, matched)
+            loss_rotated_iou = (1 - exact).sum() / normalizer
             scale = (matched[:, 2] * matched[:, 3]).clamp(min=1e-6).sqrt()[:, None]
             loss_corner = _symmetry_aware_corner_losses(
                 rectangular_corners(predicted) / scale, rectangular_corners(matched) / scale,
             ).sum()
             class_targets = F.one_hot(target_classes[positive], self.num_classes).to(predictions.dtype)
-            class_targets = class_targets * overlap.detach().clamp(0, 1)[:, None]
+            class_targets = class_targets * exact.detach().clamp(0, 1)[:, None]
             loss_cls = F.binary_cross_entropy_with_logits(
                 predictions[batch_index, point_index, BOX_OUTPUTS + 1:], class_targets, reduction="sum",
             ) / normalizer
         else:
-            loss_iou = loss_corner = loss_cls = predictions.sum() * 0
-        loss = self.iou_weight * loss_iou + self.corner_weight * loss_corner + loss_obj + loss_cls
-        return loss, loss_iou.item(), loss_corner.item(), loss_obj.item(), loss_cls.item(), float(positives)
+            loss_iou = loss_rotated_iou = loss_corner = loss_cls = predictions.sum() * 0
+        loss = (
+            self.iou_weight * loss_iou + self.rotated_iou_weight * loss_rotated_iou
+            + self.corner_weight * loss_corner + loss_obj + loss_cls
+        )
+        return (
+            loss, loss_iou.item(), loss_rotated_iou.item(), loss_corner.item(), loss_obj.item(), loss_cls.item(),
+            float(positives),
+        )
 
 
 class _LevelHead(nn.Module):

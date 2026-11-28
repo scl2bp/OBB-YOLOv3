@@ -140,6 +140,16 @@ def random_crop(img, boxes):
       img: (PIL.Image) randomly cropped image.
       boxes: (tensor) randomly cropped boxes.
     '''
+    # Judge each object by its extent inside the source image: objects that already cross the
+    # image border are visible and labeled at evaluation time, so a crop must not drop them.
+    x_coordinates = boxes[:, [0, 2, 4, 6]].clip(0, img.size[0])
+    y_coordinates = boxes[:, [1, 3, 5, 7]].clip(0, img.size[1])
+    left, right = x_coordinates.min(axis=1), x_coordinates.max(axis=1)
+    top, bottom = y_coordinates.min(axis=1), y_coordinates.max(axis=1)
+
+    def inside(x, y, w, h):
+        return (left >= x) & (right <= x + w) & (top >= y) & (bottom <= y + h)
+
     success = False
     for attempt in range(10):
         area = img.size[0] * img.size[1]
@@ -155,24 +165,8 @@ def random_crop(img, boxes):
         if w <= img.size[0] and h <= img.size[1]:
             x = random.randint(0, img.size[0] - w)
             y = random.randint(0, img.size[1] - h)
-            shifted = boxes[:, :8].copy()
-            shifted[:, [0, 2, 4, 6]] -= x
-            shifted[:, [1, 3, 5, 7]] -= y
-            x_coordinates = shifted[:, [0, 2, 4, 6]]
-            y_coordinates = shifted[:, [1, 3, 5, 7]]
-            fully_inside = (
-                (x_coordinates.min(axis=1) >= 0)
-                & (x_coordinates.max(axis=1) <= w)
-                & (y_coordinates.min(axis=1) >= 0)
-                & (y_coordinates.max(axis=1) <= h)
-            )
-            intersects = (
-                (x_coordinates.max(axis=1) >= 0)
-                & (x_coordinates.min(axis=1) <= w)
-                & (y_coordinates.max(axis=1) >= 0)
-                & (y_coordinates.min(axis=1) <= h)
-            )
-            if np.any(intersects & ~fully_inside):
+            intersects = (right >= x) & (left <= x + w) & (bottom >= y) & (top <= y + h)
+            if np.any(intersects & ~inside(x, y, w, h)):
                 continue
             success = True
             break
@@ -182,17 +176,8 @@ def random_crop(img, boxes):
         w, h = img.size
         x = y = 0
     img = img.crop((x, y, x+w, y+h))
-    boxes = boxes.copy()
+    boxes = boxes[inside(x, y, w, h)].copy()
     boxes[:, :8] -= np.array([x, y, x, y, x, y, x, y])
-    x_coordinates = boxes[:, [0, 2, 4, 6]]
-    y_coordinates = boxes[:, [1, 3, 5, 7]]
-    fully_inside = (
-        (x_coordinates.min(axis=1) >= 0)
-        & (x_coordinates.max(axis=1) <= w)
-        & (y_coordinates.min(axis=1) >= 0)
-        & (y_coordinates.max(axis=1) <= h)
-    )
-    boxes = boxes[fully_inside]
     
     boxes[:,8] = boxes[:,[0,2,4,6]].sum(1) / 4.
     boxes[:,9] = boxes[:,[1,3,5,7]].sum(1) / 4.
