@@ -10,7 +10,15 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 from PIL import Image
-from .augmentation import pad_to_square, random_flip, random_flip_updown, resize, random_crop
+from .augmentation import (
+    pad_to_square,
+    random_channel_permutation,
+    random_crop,
+    random_flip,
+    random_flip_updown,
+    random_transpose,
+    resize,
+)
 import cv2
 
     
@@ -130,6 +138,8 @@ class ListDataset(Dataset):
         if self.train == True:
             input_img, boxes = random_flip(input_img, boxes)
             input_img, boxes = random_flip_updown(input_img, boxes)
+            input_img, boxes = random_transpose(input_img, boxes)
+            input_img = random_channel_permutation(input_img)
             input_img, boxes = random_crop(input_img, boxes)
         if self.preserve_rectangles:
             input_img, boxes = pad_to_square(input_img, boxes)

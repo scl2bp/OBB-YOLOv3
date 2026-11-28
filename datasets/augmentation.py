@@ -128,6 +128,25 @@ def random_flip_updown(img, boxes):
     boxes[:,:8] = tmp_boxes
     return img, boxes   
 
+
+def random_transpose(img, boxes):
+    '''Randomly swap the image axes; with both flips this covers all eight square symmetries.'''
+    if random.random() < 0.5:
+        img = img.transpose(Image.TRANSPOSE)
+        boxes = boxes.copy()
+        boxes[:, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]] = boxes[:, [1, 0, 3, 2, 5, 4, 7, 6, 9, 8]]
+    return img, boxes
+
+
+def random_channel_permutation(img):
+    '''Randomly reorder RGB channels; label-preserving when colors are sampled symmetrically.'''
+    order = list(range(3))
+    random.shuffle(order)
+    if order == [0, 1, 2]:
+        return img
+    channels = img.split()
+    return Image.merge(img.mode, [channels[index] for index in order])
+
     
 def random_crop(img, boxes):
     '''Crop the given PIL image to a random size and aspect ratio.

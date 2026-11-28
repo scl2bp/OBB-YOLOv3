@@ -31,6 +31,30 @@ def test_flips_can_leave_image_and_boxes_unchanged(monkeypatch):
     np.testing.assert_allclose(flipped_boxes, boxes)
 
 
+def test_transpose_moves_pixels_and_boxes_together(monkeypatch):
+    image = Image.new("RGB", (100, 60), "black")
+    image.paste((255, 0, 0), (10, 5, 40, 15))
+    boxes = np.array([[10, 5, 40, 5, 40, 15, 10, 15, 25, 10, 1]], dtype=np.float64)
+    monkeypatch.setattr(augmentation.random, "random", lambda: 0.25)
+
+    transposed, transposed_boxes = augmentation.random_transpose(image, boxes)
+
+    assert transposed.size == (60, 100)
+    np.testing.assert_allclose(transposed_boxes, [[5, 10, 5, 40, 15, 40, 15, 10, 10, 25, 1]])
+    red = np.argwhere(np.asarray(transposed)[..., 0] == 255)
+    assert red[:, 1].min() == 5 and red[:, 1].max() == 14
+    assert red[:, 0].min() == 10 and red[:, 0].max() == 39
+    np.testing.assert_allclose(boxes[0, :2], [10, 5])
+
+
+def test_channel_permutation_reorders_rgb(monkeypatch):
+    image = Image.new("RGB", (4, 4), (10, 20, 30))
+    monkeypatch.setattr(augmentation.random, "shuffle", lambda order: order.reverse())
+    assert augmentation.random_channel_permutation(image).getpixel((0, 0)) == (30, 20, 10)
+    monkeypatch.setattr(augmentation.random, "shuffle", lambda order: None)
+    assert augmentation.random_channel_permutation(image).getpixel((0, 0)) == (10, 20, 30)
+
+
 def test_square_padding_preserves_rotated_box_geometry():
     image = Image.new("RGB", (100, 60), "white")
     boxes = np.array([[30, 20, 50, 30, 40, 50, 20, 40, 35, 35, 1]], dtype=np.float64)
