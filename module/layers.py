@@ -12,6 +12,12 @@ import torch.nn as nn
 import torch.nn.functional as F
 from .util import predict_transform, get_target
 
+def _masked_loss(loss_fn, predictions, targets, mask):
+    selected = predictions[mask]
+    if selected.numel() == 0:
+        return selected.sum()
+    return loss_fn(selected, targets[mask])
+
 class conv_bn(nn.Module):
     def __init__(self,in_planes, planes, kernel=3, stride=1, padding=1,bias=False):
         super().__init__()
@@ -64,7 +70,7 @@ class loss_layer(nn.Module):
 
         self.mse_loss = nn.MSELoss()
         self.bce_loss = nn.BCELoss()
-        self.ce_loss = nn.CrossEntropyLoss()
+        self.class_loss = nn.BCEWithLogitsLoss()
         self.smmoth_l1_loss = nn.SmoothL1Loss()
         
         self.img_size = img_size
@@ -92,7 +98,6 @@ class loss_layer(nn.Module):
         y4 = prediction[..., 7]
 
         conf = torch.sigmoid(prediction[..., 10])       # Conf
-        pred_cls = torch.sigmoid(prediction[..., 11:]) # Cls pred.
         pred_cls = prediction[..., 11:] # Cls pred.
         
       
@@ -120,23 +125,24 @@ class loss_layer(nn.Module):
         tconf, tcls = tconf.to(device), tcls.long().to(device)
                                           
 
-        loss_x = self.mse_loss(x[obj_mask==1], tx[obj_mask==1]) * self.lambda_xy
-        loss_y = self.mse_loss(y[obj_mask==1], ty[obj_mask==1]) * self.lambda_xy
+        loss_x = _masked_loss(self.mse_loss, x, tx, obj_mask) * self.lambda_xy
+        loss_y = _masked_loss(self.mse_loss, y, ty, obj_mask) * self.lambda_xy
         
         
-        loss_x1 = self.smmoth_l1_loss(x1[obj_mask==1], tx1[obj_mask==1]) * self.lambda_coors
-        loss_y1 = self.smmoth_l1_loss(y1[obj_mask==1], ty1[obj_mask==1]) * self.lambda_coors 
-        loss_x2 = self.smmoth_l1_loss(x2[obj_mask==1], tx2[obj_mask==1]) * self.lambda_coors
-        loss_y2 = self.smmoth_l1_loss(y2[obj_mask==1], ty2[obj_mask==1]) * self.lambda_coors 
-        loss_x3 = self.smmoth_l1_loss(x3[obj_mask==1], tx3[obj_mask==1]) * self.lambda_coors
-        loss_y3 = self.smmoth_l1_loss(y3[obj_mask==1], ty3[obj_mask==1]) * self.lambda_coors 
-        loss_x4 = self.smmoth_l1_loss(x4[obj_mask==1], tx4[obj_mask==1]) * self.lambda_coors
-        loss_y4 = self.smmoth_l1_loss(y4[obj_mask==1], ty4[obj_mask==1]) * self.lambda_coors 
+        loss_x1 = _masked_loss(self.smmoth_l1_loss, x1, tx1, obj_mask) * self.lambda_coors
+        loss_y1 = _masked_loss(self.smmoth_l1_loss, y1, ty1, obj_mask) * self.lambda_coors
+        loss_x2 = _masked_loss(self.smmoth_l1_loss, x2, tx2, obj_mask) * self.lambda_coors
+        loss_y2 = _masked_loss(self.smmoth_l1_loss, y2, ty2, obj_mask) * self.lambda_coors
+        loss_x3 = _masked_loss(self.smmoth_l1_loss, x3, tx3, obj_mask) * self.lambda_coors
+        loss_y3 = _masked_loss(self.smmoth_l1_loss, y3, ty3, obj_mask) * self.lambda_coors
+        loss_x4 = _masked_loss(self.smmoth_l1_loss, x4, tx4, obj_mask) * self.lambda_coors
+        loss_y4 = _masked_loss(self.smmoth_l1_loss, y4, ty4, obj_mask) * self.lambda_coors
         
-        loss_conf = self.bce_loss(conf[obj_mask==1], tconf[obj_mask==1]) +\
-                    self.bce_loss(conf[noobj_mask==1], tconf[noobj_mask==1])
+        loss_conf = _masked_loss(self.bce_loss, conf, tconf, obj_mask) +\
+                _masked_loss(self.bce_loss, conf, tconf, noobj_mask)
         
-        loss_cls = self.ce_loss(pred_cls[obj_mask==1],tcls[obj_mask==1]) * self.lambda_cls
+        class_targets = F.one_hot(tcls, num_classes=self.num_classes).to(dtype=pred_cls.dtype)
+        loss_cls = _masked_loss(self.class_loss, pred_cls, class_targets, obj_mask) * self.lambda_cls
         
         loss = loss_x  + loss_y  + loss_x1  + loss_y1 + loss_x2 + loss_y2 + loss_x3 + loss_y3 + loss_x4 + loss_y4 + loss_conf  + loss_cls 
 

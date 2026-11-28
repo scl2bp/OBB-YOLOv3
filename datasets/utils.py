@@ -18,10 +18,11 @@ def get_best_begin_point(coordinate):
     ymax = max(y1, y2, y3, y4)
     combinate = [[[x1, y1], [x2, y2], [x3, y3], [x4, y4]], [[x2, y2], [x3, y3], [x4, y4], [x1, y1]],
                  [[x3, y3], [x4, y4], [x1, y1], [x2, y2]], [[x4, y4], [x1, y1], [x2, y2], [x3, y3]]]
+    combinate += [list(reversed(points)) for points in combinate]
     dst_coordinate = [[xmin, ymin], [xmax, ymin], [xmax, ymax], [xmin, ymax]]
     force = 100000000.0
     force_flag = 0
-    for i in range(4):
+    for i in range(len(combinate)):
         temp_force = cal_line_length(combinate[i][0], dst_coordinate[0]) + cal_line_length(combinate[i][1],
                                                                                            dst_coordinate[
                                                                                                1]) + cal_line_length(

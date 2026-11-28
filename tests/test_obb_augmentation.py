@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 from PIL import Image
 
 from datasets import augmentation
@@ -28,6 +29,21 @@ def test_flips_can_leave_image_and_boxes_unchanged(monkeypatch):
 
     np.testing.assert_array_equal(np.asarray(flipped_image), pixels)
     np.testing.assert_allclose(flipped_boxes, boxes)
+
+
+@pytest.mark.parametrize(
+    ("flip", "expected"),
+    [
+        (augmentation.random_flip, [70, 20, 90, 20, 90, 40, 70, 40]),
+        (augmentation.random_flip_updown, [10, 60, 30, 60, 30, 80, 10, 80]),
+    ],
+)
+def test_flips_preserve_canonical_vertex_winding(monkeypatch, flip, expected):
+    monkeypatch.setattr(augmentation.random, "random", lambda: 0.25)
+
+    _, boxes = flip(Image.new("RGB", (100, 100)), _box(10, 20, 30, 40))
+
+    np.testing.assert_allclose(boxes[0, :8], expected)
 
 
 def test_crop_drops_fully_outside_boxes_without_clipping_inside_boxes(monkeypatch):
