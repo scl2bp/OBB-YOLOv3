@@ -5,6 +5,7 @@ import torch.nn as nn
 import torch.nn.init as init
 import torch.nn.functional as F
 from .layers import conv_bn,DarknetBlock,detect_layer, loss_layer
+from .util import prediction_attributes
 import pdb
 
 # kaiming_weights_init
@@ -50,8 +51,7 @@ class Darknet53(nn.Module):
 class yolo(nn.Module):
     def __init__(self,num_blocks, anchors, input_dim, num_classes,use_cuda=False,box_encoding="corners"):
         super(yolo,self).__init__()
-        if box_encoding not in ("corners", "rect"):
-            raise ValueError(f"Unsupported box encoding: {box_encoding}")
+        prediction_attributes(num_classes, box_encoding)
         self.extractor = Darknet53(num_blocks)
         #pdb.set_trace()
         self.predict_conv_list1 = nn.ModuleList(predict_conv_list1(num_classes, box_encoding))
@@ -138,7 +138,7 @@ def predict_conv_list1(num_classes, box_encoding="corners"):
     layers += [conv_bn(512, 1024, kernel=3, stride=1, padding=1)]
     layers += [conv_bn(1024, 512, kernel=1, stride=1, padding=0)]
     layers += [conv_bn(512, 1024, kernel=3, stride=1, padding=1)]
-    layers += [nn.Conv2d(1024, ((6 if box_encoding == "rect" else 11) + num_classes) * 3, kernel_size=1, stride=1, padding=0)]
+    layers += [nn.Conv2d(1024, prediction_attributes(num_classes, box_encoding) * 3, kernel_size=1, stride=1, padding=0)]
     return layers
 
 def predict_conv_list2(num_classes, box_encoding="corners"):
@@ -149,7 +149,7 @@ def predict_conv_list2(num_classes, box_encoding="corners"):
     layers += [conv_bn(256, 512, kernel=3, stride=1, padding=1)]
     layers += [conv_bn(512, 256, kernel=1, stride=1, padding=0)]
     layers += [conv_bn(256, 512, kernel=3, stride=1, padding=1)]
-    layers += [nn.Conv2d(512, ((6 if box_encoding == "rect" else 11) + num_classes) * 3, kernel_size=1, stride=1, padding=0)]
+    layers += [nn.Conv2d(512, prediction_attributes(num_classes, box_encoding) * 3, kernel_size=1, stride=1, padding=0)]
     return layers
 
 def predict_conv_list3(num_classes, box_encoding="corners"):
@@ -160,7 +160,7 @@ def predict_conv_list3(num_classes, box_encoding="corners"):
     layers += [conv_bn(128, 256, kernel=3, stride=1, padding=1)]
     layers += [conv_bn(256, 128, kernel=1, stride=1, padding=0)]
     layers += [conv_bn(128, 256, kernel=3, stride=1, padding=1)]
-    layers += [nn.Conv2d(256, ((6 if box_encoding == "rect" else 11) + num_classes) * 3, kernel_size=1, stride=1, padding=0)]
+    layers += [nn.Conv2d(256, prediction_attributes(num_classes, box_encoding) * 3, kernel_size=1, stride=1, padding=0)]
     return layers
 
 def yolov3(input_dim, anchors, num_classes,cuda=True,box_encoding="corners"):

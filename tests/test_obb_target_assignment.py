@@ -2,7 +2,7 @@ import pytest
 import torch
 
 from module.layers import _symmetry_aware_corner_loss, loss_layer
-from module.util import get_target, predict_transform, rectangular_corners
+from module.util import get_target, predict_transform, prediction_attributes, rectangular_corners
 
 
 def _square_target(center: float, size: float, class_id: int) -> list[float]:
@@ -10,6 +10,13 @@ def _square_target(center: float, size: float, class_id: int) -> list[float]:
     x1, y1 = center - half_size, center - half_size
     x2, y2 = center + half_size, center + half_size
     return [x1, y1, x2, y1, x2, y2, x1, y2, center, center, class_id]
+
+
+def test_prediction_attributes_are_explicit_and_validate_encoding() -> None:
+    assert prediction_attributes(4, "rect") == 10
+    assert prediction_attributes(4, "corners") == 15
+    with pytest.raises(ValueError, match="Unsupported box encoding"):
+        prediction_attributes(4, "unknown")
 
 
 def test_rectangular_corners_are_orthogonal_and_rotation_periodic() -> None:

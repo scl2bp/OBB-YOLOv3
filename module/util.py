@@ -2,6 +2,12 @@
 import torch
 import numpy as np
 
+def prediction_attributes(num_classes, box_encoding="corners"):
+    attributes = {"corners": 11, "rect": 6}
+    if box_encoding not in attributes:
+        raise ValueError(f"Unsupported box encoding: {box_encoding}")
+    return attributes[box_encoding] + num_classes
+
 def rectangular_corners(boxes):
     center = boxes[..., :2]
     cosine = torch.cos(boxes[..., 4])
@@ -22,7 +28,7 @@ def predict_transform(fms, inp_dim, anchors, num_classes, cuda=False, box_encodi
         batch_size = fms.size(0)
         grid_size = fms.size(2)
         num_anchors = len(anchors)
-        attributes = 6 + num_classes
+        attributes = prediction_attributes(num_classes, box_encoding)
         prediction = fms.reshape(batch_size, num_anchors, attributes, grid_size, grid_size)
         prediction = prediction.permute(0, 3, 4, 1, 2).reshape(batch_size, -1, attributes)
         grid_y, grid_x = torch.meshgrid(
@@ -43,7 +49,7 @@ def predict_transform(fms, inp_dim, anchors, num_classes, cuda=False, box_encodi
 
     stride = inp_dim / fms.size(2)
     batch_size = fms.size(0)
-    bbox_attrs = 11 + num_classes               
+    bbox_attrs = prediction_attributes(num_classes, box_encoding)
     grid_size = fms.size(2)
     anchors = [(a[0]/stride, a[1]/stride) for a in anchors]
     num_anchors = len(anchors)                 

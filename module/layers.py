@@ -10,7 +10,7 @@ Created on Wed Jul 25 16:47:03 2018
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from .util import predict_transform, get_target, rectangular_corners
+from .util import predict_transform, get_target, prediction_attributes, rectangular_corners
 
 def _masked_loss(loss_fn, predictions, targets, mask):
     selected = predictions[mask]
@@ -75,7 +75,7 @@ class loss_layer(nn.Module):
         self.anchor_groups = anchor_groups
         self.head_index = head_index
         self.box_encoding = box_encoding
-        self.bbox_attrs = 11 + num_classes
+        self.bbox_attrs = prediction_attributes(num_classes, box_encoding)
         
         self.ignore_threshold = 0.5
         self.lambda_xy = 1.
@@ -175,7 +175,7 @@ class loss_layer(nn.Module):
             [(width / stride, height / stride) for width, height in group]
             for group in self.anchor_groups
         ] if self.anchor_groups is not None else None
-        prediction = fms.reshape(batch_size, self.num_anchors, 6 + self.num_classes, grid_size, grid_size)
+        prediction = fms.reshape(batch_size, self.num_anchors, self.bbox_attrs, grid_size, grid_size)
         prediction = prediction.permute(0, 1, 3, 4, 2).contiguous()
         obj_mask, noobj_mask, tx, ty, *encoded = get_target(
             targets, scaled_anchors, grid_size, self.ignore_threshold, self.num_classes,
