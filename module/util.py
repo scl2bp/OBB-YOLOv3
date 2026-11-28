@@ -2,7 +2,44 @@
 import torch
 import numpy as np
 
-def predict_transform(fms, inp_dim, anchors, num_classes, cuda=False):
+def rectangular_corners(boxes):
+    center = boxes[..., :2]
+    cosine = torch.cos(boxes[..., 4])
+    sine = torch.sin(boxes[..., 4])
+    width = boxes[..., 2:3] * torch.stack((cosine, sine), dim=-1) / 2
+    height = boxes[..., 3:4] * torch.stack((-sine, cosine), dim=-1) / 2
+    return torch.stack((
+        center - width - height,
+        center + width - height,
+        center + width + height,
+        center - width + height,
+    ), dim=-2).flatten(start_dim=-2)
+
+def predict_transform(fms, inp_dim, anchors, num_classes, cuda=False, box_encoding="corners"):
+
+    if box_encoding == "rect":
+        stride = inp_dim / fms.size(2)
+        batch_size = fms.size(0)
+        grid_size = fms.size(2)
+        num_anchors = len(anchors)
+        attributes = 6 + num_classes
+        prediction = fms.reshape(batch_size, num_anchors, attributes, grid_size, grid_size)
+        prediction = prediction.permute(0, 3, 4, 1, 2).reshape(batch_size, -1, attributes)
+        grid_y, grid_x = torch.meshgrid(
+            torch.arange(grid_size, dtype=fms.dtype, device=fms.device),
+            torch.arange(grid_size, dtype=fms.dtype, device=fms.device),
+            indexing="ij",
+        )
+        grid = torch.stack((grid_x, grid_y), dim=-1).reshape(-1, 1, 2)
+        grid = grid.expand(-1, num_anchors, -1).reshape(1, -1, 2)
+        anchor_sizes = torch.as_tensor(anchors, dtype=fms.dtype, device=fms.device)
+        anchor_sizes = anchor_sizes.repeat(grid_size * grid_size, 1).unsqueeze(0)
+        centers = (prediction[..., :2].sigmoid() + grid) * stride
+        sizes = prediction[..., 2:4].clamp(-8, 8).exp() * anchor_sizes
+        boxes = torch.cat((centers, sizes, prediction[..., 4:5]), dim=-1)
+        return torch.cat((rectangular_corners(boxes), centers, prediction[..., 5:].sigmoid()), dim=-1)
+    if box_encoding != "corners":
+        raise ValueError(f"Unsupported box encoding: {box_encoding}")
 
     stride = inp_dim / fms.size(2)
     batch_size = fms.size(0)

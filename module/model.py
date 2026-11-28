@@ -48,20 +48,22 @@ class Darknet53(nn.Module):
     
 
 class yolo(nn.Module):
-    def __init__(self,num_blocks, anchors, input_dim, num_classes,use_cuda=False):
+    def __init__(self,num_blocks, anchors, input_dim, num_classes,use_cuda=False,box_encoding="corners"):
         super(yolo,self).__init__()
+        if box_encoding not in ("corners", "rect"):
+            raise ValueError(f"Unsupported box encoding: {box_encoding}")
         self.extractor = Darknet53(num_blocks)
         #pdb.set_trace()
-        self.predict_conv_list1 = nn.ModuleList(predict_conv_list1(num_classes))
-        self.predict_conv_list2 = nn.ModuleList(predict_conv_list2(num_classes))
-        self.predict_conv_list3 = nn.ModuleList(predict_conv_list3(num_classes))
+        self.predict_conv_list1 = nn.ModuleList(predict_conv_list1(num_classes, box_encoding))
+        self.predict_conv_list2 = nn.ModuleList(predict_conv_list2(num_classes, box_encoding))
+        self.predict_conv_list3 = nn.ModuleList(predict_conv_list3(num_classes, box_encoding))
         self.smooth_conv1 = conv_bn(512, 256, kernel=1, stride=1, padding=0)
         self.smooth_conv2 = conv_bn(256, 128, kernel=1, stride=1, padding=0)
         
-        self.detection = detect_layer(anchors,input_dim,num_classes,use_cuda)
-        self.loss0 = loss_layer(anchors[0], input_dim, num_classes, anchors, 0)
-        self.loss1 = loss_layer(anchors[1], input_dim, num_classes, anchors, 1)
-        self.loss2 = loss_layer(anchors[2], input_dim, num_classes, anchors, 2)
+        self.detection = detect_layer(anchors,input_dim,num_classes,use_cuda,box_encoding)
+        self.loss0 = loss_layer(anchors[0], input_dim, num_classes, anchors, 0, box_encoding)
+        self.loss1 = loss_layer(anchors[1], input_dim, num_classes, anchors, 1, box_encoding)
+        self.loss2 = loss_layer(anchors[2], input_dim, num_classes, anchors, 2, box_encoding)
         
     def _make_layer(self,in_planes,num_block,stride=1):
         layers = [conv_bn(in_planes,2*in_planes,kernel=3,stride=stride,padding=1)]
@@ -128,7 +130,7 @@ class yolo(nn.Module):
         else:
             print('Sorry only .pth and .pkl files supported.')
     
-def predict_conv_list1(num_classes):
+def predict_conv_list1(num_classes, box_encoding="corners"):
     layers = []
     layers += [conv_bn(1024, 512, kernel=1, stride=1, padding=0)]
     layers += [conv_bn(512, 1024, kernel=3, stride=1, padding=1)]
@@ -136,10 +138,10 @@ def predict_conv_list1(num_classes):
     layers += [conv_bn(512, 1024, kernel=3, stride=1, padding=1)]
     layers += [conv_bn(1024, 512, kernel=1, stride=1, padding=0)]
     layers += [conv_bn(512, 1024, kernel=3, stride=1, padding=1)]
-    layers += [nn.Conv2d(1024, (11 + num_classes) * 3, kernel_size=1, stride=1, padding=0)]
+    layers += [nn.Conv2d(1024, ((6 if box_encoding == "rect" else 11) + num_classes) * 3, kernel_size=1, stride=1, padding=0)]
     return layers
 
-def predict_conv_list2(num_classes):
+def predict_conv_list2(num_classes, box_encoding="corners"):
     layers = list()
     layers += [conv_bn(768, 256, kernel=1, stride=1, padding=0)]
     layers += [conv_bn(256, 512, kernel=3, stride=1, padding=1)]
@@ -147,10 +149,10 @@ def predict_conv_list2(num_classes):
     layers += [conv_bn(256, 512, kernel=3, stride=1, padding=1)]
     layers += [conv_bn(512, 256, kernel=1, stride=1, padding=0)]
     layers += [conv_bn(256, 512, kernel=3, stride=1, padding=1)]
-    layers += [nn.Conv2d(512, (11 + num_classes) * 3, kernel_size=1, stride=1, padding=0)]
+    layers += [nn.Conv2d(512, ((6 if box_encoding == "rect" else 11) + num_classes) * 3, kernel_size=1, stride=1, padding=0)]
     return layers
 
-def predict_conv_list3(num_classes):
+def predict_conv_list3(num_classes, box_encoding="corners"):
     layers = list()
     layers += [conv_bn(384, 128, kernel=1, stride=1, padding=0)]
     layers += [conv_bn(128, 256, kernel=3, stride=1, padding=1)]
@@ -158,12 +160,12 @@ def predict_conv_list3(num_classes):
     layers += [conv_bn(128, 256, kernel=3, stride=1, padding=1)]
     layers += [conv_bn(256, 128, kernel=1, stride=1, padding=0)]
     layers += [conv_bn(128, 256, kernel=3, stride=1, padding=1)]
-    layers += [nn.Conv2d(256, (11 + num_classes) * 3, kernel_size=1, stride=1, padding=0)]
+    layers += [nn.Conv2d(256, ((6 if box_encoding == "rect" else 11) + num_classes) * 3, kernel_size=1, stride=1, padding=0)]
     return layers
 
-def yolov3(input_dim, anchors, num_classes,cuda=True):
+def yolov3(input_dim, anchors, num_classes,cuda=True,box_encoding="corners"):
     num_blocks = [1,2,8,8,4]
-    return yolo(num_blocks, anchors, input_dim, num_classes, cuda)
+    return yolo(num_blocks, anchors, input_dim, num_classes, cuda, box_encoding)
 
 if __name__=="__main__":
     

@@ -31,6 +31,22 @@ def test_flips_can_leave_image_and_boxes_unchanged(monkeypatch):
     np.testing.assert_allclose(flipped_boxes, boxes)
 
 
+def test_square_padding_preserves_rotated_box_geometry():
+    image = Image.new("RGB", (100, 60), "white")
+    boxes = np.array([[30, 20, 50, 30, 40, 50, 20, 40, 35, 35, 1]], dtype=np.float64)
+
+    padded, padded_boxes = augmentation.pad_to_square(image, boxes)
+    resized, resized_boxes = augmentation.resize(padded, padded_boxes, (128, 128))
+    points = resized_boxes[0, :8].numpy().reshape(4, 2)
+    edges = np.roll(points, -1, axis=0) - points
+
+    assert padded.size == (100, 100)
+    assert padded.getpixel((0, 0)) == (128, 128, 128)
+    assert resized.size == (128, 128)
+    assert abs(np.dot(edges[0], edges[1])) < 1e-3
+    np.testing.assert_allclose(boxes[0, :8], [30, 20, 50, 30, 40, 50, 20, 40])
+
+
 @pytest.mark.parametrize(
     ("flip", "expected"),
     [

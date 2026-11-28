@@ -1,8 +1,8 @@
 import pytest
 import torch
 
-from module.layers import loss_layer
-from module.util import get_target, predict_transform
+from module.layers import _symmetry_aware_corner_loss, loss_layer
+from module.util import get_target, predict_transform, rectangular_corners
 
 
 def _square_target(center: float, size: float, class_id: int) -> list[float]:
@@ -10,6 +10,66 @@ def _square_target(center: float, size: float, class_id: int) -> list[float]:
     x1, y1 = center - half_size, center - half_size
     x2, y2 = center + half_size, center + half_size
     return [x1, y1, x2, y1, x2, y2, x1, y2, center, center, class_id]
+
+
+def test_rectangular_corners_are_orthogonal_and_rotation_periodic() -> None:
+    boxes = torch.tensor([[10.0, 20.0, 8.0, 4.0, 0.7]], requires_grad=True)
+    points = rectangular_corners(boxes).reshape(-1, 4, 2)
+    edges = points.roll(-1, dims=1) - points
+
+    torch.testing.assert_close((edges[:, 0] * edges[:, 1]).sum(dim=-1), torch.zeros(1), atol=1e-5, rtol=0)
+    torch.testing.assert_close(edges[:, 0].norm(dim=-1), torch.tensor([8.0]))
+    torch.testing.assert_close(edges[:, 1].norm(dim=-1), torch.tensor([4.0]))
+    rotated = rectangular_corners(boxes.detach() + torch.tensor([[0.0, 0.0, 0.0, 0.0, torch.pi]]))
+    torch.testing.assert_close(rotated.reshape(-1, 4, 2), points.detach().roll(2, dims=1), atol=1e-5, rtol=0)
+    points.square().sum().backward()
+    assert boxes.grad is not None and torch.isfinite(boxes.grad).all()
+
+
+def test_corner_loss_is_invariant_to_equivalent_vertex_orders() -> None:
+    box = torch.tensor([[10.0, 20.0, 8.0, 4.0, 0.7]])
+    points = rectangular_corners(box).reshape(-1, 4, 2)
+    for shift in range(4):
+        for flipped in (False, True):
+            target = points.roll(shift, dims=1)
+            if flipped:
+                target = target.flip(dims=(1,))
+            assert _symmetry_aware_corner_loss(points.flatten(1), target.flatten(1)).item() == 0
+
+    shifted = (points + 1).flatten(1).requires_grad_()
+    loss = _symmetry_aware_corner_loss(shifted, points.flatten(1))
+    loss.backward()
+    assert loss.item() > 0
+    assert shifted.grad is not None and torch.isfinite(shifted.grad).all()
+
+
+@pytest.mark.parametrize("grid_size", [4, 8, 16])
+def test_rectangular_head_decodes_to_pixel_corners(grid_size: int) -> None:
+    anchors = ((24, 16), (15, 21), (11, 11))
+    features = torch.zeros((1, 30, grid_size, grid_size))
+    decoded = predict_transform(features, 128, anchors, 4, box_encoding="rect")
+    center = 128 / grid_size / 2
+    expected = torch.tensor([center - 12, center - 8, center + 12, center - 8,
+                             center + 12, center + 8, center - 12, center + 8,
+                             center, center, 0.5, 0.5, 0.5, 0.5, 0.5])
+
+    assert decoded.shape == (1, grid_size * grid_size * 3, 15)
+    torch.testing.assert_close(decoded[0, 0], expected)
+
+
+@pytest.mark.parametrize("has_target", [False, True])
+def test_rectangular_head_loss_has_finite_gradients(has_target: bool) -> None:
+    features = torch.zeros((1, 30, 4, 4), requires_grad=True)
+    targets = torch.tensor([[_square_target(0.3, 0.2, 1)]]) if has_target else torch.zeros((1, 1, 11))
+    layer = loss_layer(((1, 1), (2, 2), (3, 3)), 16, 4, box_encoding="rect")
+
+    losses = layer(features, targets)
+    losses[0].backward()
+
+    assert torch.isfinite(losses[0])
+    assert torch.isfinite(torch.tensor(losses[1:])).all()
+    assert features.grad is not None and torch.isfinite(features.grad).all()
+    assert features.grad.abs().sum() > 0
 
 
 @pytest.mark.parametrize("grid_size", [4, 8, 16])

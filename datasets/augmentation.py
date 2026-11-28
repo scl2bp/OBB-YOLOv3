@@ -11,6 +11,17 @@ import numpy as np
 from .utils import get_best_begin_point
 from PIL import Image, ImageDraw
 
+def pad_to_square(img, boxes):
+    width, height = img.size
+    side = max(width, height)
+    left = (side - width) // 2
+    top = (side - height) // 2
+    padded = Image.new(img.mode, (side, side), 128 if img.mode == "L" else (128, 128, 128))
+    padded.paste(img, (left, top))
+    boxes = boxes.copy()
+    boxes[:, :10] += np.array([left, top] * 5)
+    return padded, boxes
+
 def resize(img, boxes, size, max_size=1000):
     '''Resize the input PIL image to the given size.
 

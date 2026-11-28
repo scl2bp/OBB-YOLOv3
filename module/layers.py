@@ -10,13 +10,26 @@ Created on Wed Jul 25 16:47:03 2018
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from .util import predict_transform, get_target
+from .util import predict_transform, get_target, rectangular_corners
 
 def _masked_loss(loss_fn, predictions, targets, mask):
     selected = predictions[mask]
     if selected.numel() == 0:
         return selected.sum()
     return loss_fn(selected, targets[mask])
+
+def _symmetry_aware_corner_loss(predictions, targets):
+    if predictions.numel() == 0:
+        return predictions.sum()
+    predicted_points = predictions.reshape(-1, 4, 2)
+    target_points = targets.reshape(-1, 4, 2)
+    variants = [target_points.roll(shift, dims=1) for shift in range(4)]
+    variants += [points.flip(dims=(1,)) for points in variants]
+    distances = [
+        F.smooth_l1_loss(predicted_points, points, reduction="none").sum(dim=(1, 2))
+        for points in variants
+    ]
+    return torch.stack(distances, dim=1).min(dim=1).values.mean()
 
 class conv_bn(nn.Module):
     def __init__(self,in_planes, planes, kernel=3, stride=1, padding=1,bias=False):
@@ -39,27 +52,29 @@ class DarknetBlock(nn.Module):
         return out + x
     
 class detect_layer(nn.Module):
-    def __init__(self,anchors, input_dim, num_classes,use_cuda=True):
+    def __init__(self,anchors, input_dim, num_classes,use_cuda=True,box_encoding="corners"):
         super(detect_layer,self).__init__()
         self.anchors = anchors
         self.input_dim = input_dim
         self.num_classes = num_classes
         self.use_cuda = use_cuda
+        self.box_encoding = box_encoding
     def forward(self, x,y,z):
-        prediction_x = predict_transform(x, self.input_dim, self.anchors[0], self.num_classes, self.use_cuda)
-        prediction_y = predict_transform(y, self.input_dim, self.anchors[1], self.num_classes, self.use_cuda)
-        prediction_z = predict_transform(z, self.input_dim, self.anchors[2], self.num_classes, self.use_cuda)
+        prediction_x = predict_transform(x, self.input_dim, self.anchors[0], self.num_classes, self.use_cuda, self.box_encoding)
+        prediction_y = predict_transform(y, self.input_dim, self.anchors[1], self.num_classes, self.use_cuda, self.box_encoding)
+        prediction_z = predict_transform(z, self.input_dim, self.anchors[2], self.num_classes, self.use_cuda, self.box_encoding)
         prediction = torch.cat((prediction_x, prediction_y, prediction_z), 1) #1,10647,85
         return prediction
     
 class loss_layer(nn.Module):
-    def __init__(self, anchors, img_size, num_classes, anchor_groups=None, head_index=0):
+    def __init__(self, anchors, img_size, num_classes, anchor_groups=None, head_index=0, box_encoding="corners"):
         super(loss_layer, self).__init__()
         self.anchors = anchors
         self.num_anchors = len(anchors)
         self.num_classes = num_classes
         self.anchor_groups = anchor_groups
         self.head_index = head_index
+        self.box_encoding = box_encoding
         self.bbox_attrs = 11 + num_classes
         
         self.ignore_threshold = 0.5
@@ -76,6 +91,8 @@ class loss_layer(nn.Module):
         self.img_size = img_size
         
     def forward(self, fms, targets):
+        if self.box_encoding == "rect":
+            return self._forward_rect(fms, targets)
         bs = fms.size(0)
         fm_size = fms.size(2)
         stride = self.img_size / fm_size
@@ -148,6 +165,43 @@ class loss_layer(nn.Module):
 
         return tuple((loss, loss_x.item(), loss_y.item(), loss_x1.item(),\
                 loss_y1.item(), loss_x2.item(),loss_y2.item(),loss_x3.item(),loss_y3.item(),loss_x4.item(), loss_y4.item(), loss_conf.item(), loss_cls.item() ))
+
+    def _forward_rect(self, fms, targets):
+        batch_size = fms.size(0)
+        grid_size = fms.size(2)
+        stride = self.img_size / grid_size
+        scaled_anchors = [(width / stride, height / stride) for width, height in self.anchors]
+        scaled_groups = [
+            [(width / stride, height / stride) for width, height in group]
+            for group in self.anchor_groups
+        ] if self.anchor_groups is not None else None
+        prediction = fms.reshape(batch_size, self.num_anchors, 6 + self.num_classes, grid_size, grid_size)
+        prediction = prediction.permute(0, 1, 3, 4, 2).contiguous()
+        obj_mask, noobj_mask, tx, ty, *encoded = get_target(
+            targets, scaled_anchors, grid_size, self.ignore_threshold, self.num_classes,
+            anchor_groups=scaled_groups, head_index=self.head_index,
+        )
+        corner_targets = torch.stack(encoded[:8], dim=-1)[obj_mask]
+        confidence_targets, class_targets = encoded[8:]
+        positive = prediction[obj_mask]
+        anchor_sizes = torch.as_tensor(scaled_anchors, dtype=fms.dtype, device=fms.device)
+        anchor_sizes = anchor_sizes[obj_mask.nonzero(as_tuple=True)[1]]
+        centers = positive[:, :2].sigmoid()
+        sizes = positive[:, 2:4].clamp(-8, 8).exp() * anchor_sizes
+        boxes = torch.cat((centers, sizes, positive[:, 4:5]), dim=-1)
+        predicted_corners = rectangular_corners(boxes)
+        target_corners = corner_targets * anchor_sizes.repeat(1, 4)
+        scale = anchor_sizes.prod(dim=-1, keepdim=True).sqrt()
+        loss_box = _symmetry_aware_corner_loss(predicted_corners / scale, target_corners / scale) * self.lambda_coors
+        loss_x = _masked_loss(self.mse_loss, prediction[..., 0].sigmoid(), tx, obj_mask) * self.lambda_xy
+        loss_y = _masked_loss(self.mse_loss, prediction[..., 1].sigmoid(), ty, obj_mask) * self.lambda_xy
+        confidence = prediction[..., 5].sigmoid()
+        loss_conf = _masked_loss(self.bce_loss, confidence, confidence_targets, obj_mask) + \
+            _masked_loss(self.bce_loss, confidence, confidence_targets, noobj_mask)
+        class_targets = F.one_hot(class_targets.long(), num_classes=self.num_classes).to(dtype=fms.dtype)
+        loss_cls = _masked_loss(self.class_loss, prediction[..., 6:], class_targets, obj_mask) * self.lambda_cls
+        loss = loss_box + loss_x + loss_y + loss_conf + loss_cls
+        return (loss, loss_x.item(), loss_y.item(), loss_box.item(), 0., 0., 0., 0., 0., 0., 0., loss_conf.item(), loss_cls.item())
         
         
 

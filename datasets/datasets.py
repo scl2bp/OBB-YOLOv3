@@ -10,7 +10,7 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 from PIL import Image
-from .augmentation import random_flip, random_flip_updown, resize, random_crop
+from .augmentation import pad_to_square, random_flip, random_flip_updown, resize, random_crop
 import cv2
 
     
@@ -62,7 +62,7 @@ class ListDataset(Dataset):
         return:
             im_name, input_img, filled_labels[x1 y1 x2 y2 x3 y3 x4 y4 pieces...]
     '''
-    def __init__(self,root, list_path, img_size=416, transform=None, train=True):
+    def __init__(self,root, list_path, img_size=416, transform=None, train=True, preserve_rectangles=False):
         with open(list_path,'r') as f:
             files = f.readlines()
             self.num_samples = len(files)
@@ -73,6 +73,7 @@ class ListDataset(Dataset):
         self.max_objects = 200
         self.transform = transform
         self.train = train
+        self.preserve_rectangles = preserve_rectangles
         #self.root = root
         
     def __getitem__(self,index):
@@ -130,6 +131,8 @@ class ListDataset(Dataset):
             input_img, boxes = random_flip(input_img, boxes)
             input_img, boxes = random_flip_updown(input_img, boxes)
             input_img, boxes = random_crop(input_img, boxes)
+        if self.preserve_rectangles:
+            input_img, boxes = pad_to_square(input_img, boxes)
         input_img, boxes = resize(input_img, boxes, self.img_shape)
             
 #        
