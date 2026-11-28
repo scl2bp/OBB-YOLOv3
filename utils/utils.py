@@ -141,7 +141,7 @@ def _polygon_iou(box1, box2):
     return intersection / union if union > 0 else 0.0
 
 
-def non_max_suppression(prediction, num_classes, conf_thres=0.5, nms_thres=0.4):
+def non_max_suppression(prediction, num_classes, conf_thres=0.5, nms_thres=0.4, max_det=None):
     output = [None] * len(prediction)
 
     for image_i, image_pred in enumerate(prediction):
@@ -183,6 +183,9 @@ def non_max_suppression(prediction, num_classes, conf_thres=0.5, nms_thres=0.4):
                 if output[image_i] is None
                 else torch.cat((output[image_i], detections_class))
             )
+        if max_det is not None and output[image_i] is not None and len(output[image_i]) > max_det:
+            scores = output[image_i][:, 8] * output[image_i][:, 9]
+            output[image_i] = output[image_i][torch.argsort(scores, descending=True)[:max_det]]
     return output
         
 

@@ -1,7 +1,7 @@
 import pytest
 import torch
 
-from module.layers import _symmetry_aware_corner_loss, loss_layer
+from module.layers import _symmetry_aware_corner_losses, loss_layer
 from module.util import get_target, predict_transform, prediction_attributes, rectangular_corners
 
 
@@ -41,10 +41,10 @@ def test_corner_loss_is_invariant_to_equivalent_vertex_orders() -> None:
             target = points.roll(shift, dims=1)
             if flipped:
                 target = target.flip(dims=(1,))
-            assert _symmetry_aware_corner_loss(points.flatten(1), target.flatten(1)).item() == 0
+            assert _symmetry_aware_corner_losses(points.flatten(1), target.flatten(1)).sum().item() == 0
 
     shifted = (points + 1).flatten(1).requires_grad_()
-    loss = _symmetry_aware_corner_loss(shifted, points.flatten(1))
+    loss = _symmetry_aware_corner_losses(shifted, points.flatten(1)).sum()
     loss.backward()
     assert loss.item() > 0
     assert shifted.grad is not None and torch.isfinite(shifted.grad).all()
@@ -75,6 +75,7 @@ def test_rectangular_head_loss_has_finite_gradients(has_target: bool) -> None:
 
     assert torch.isfinite(losses[0])
     assert torch.isfinite(torch.tensor(losses[1:])).all()
+    assert sum(losses[1:]) == pytest.approx(losses[0].item())
     assert features.grad is not None and torch.isfinite(features.grad).all()
     assert features.grad.abs().sum() > 0
 

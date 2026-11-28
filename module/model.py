@@ -5,6 +5,7 @@ import torch.nn as nn
 import torch.nn.init as init
 import torch.nn.functional as F
 from .layers import conv_bn,DarknetBlock,detect_layer, loss_layer
+from .rotated import RotatedDetector
 from .util import prediction_attributes
 import pdb
 
@@ -166,6 +167,21 @@ def predict_conv_list3(num_classes, box_encoding="corners"):
 def yolov3(input_dim, anchors, num_classes,cuda=True,box_encoding="corners"):
     num_blocks = [1,2,8,8,4]
     return yolo(num_blocks, anchors, input_dim, num_classes, cuda, box_encoding)
+
+def load_detector(checkpoint, input_dim, anchors, num_classes):
+    """Build and load the detector a checkpoint describes; also return whether inputs are padded to square."""
+    architecture = checkpoint.get("architecture", "yolov3")
+    if architecture == "rotated":
+        model = RotatedDetector(**checkpoint["model_config"])
+        preserve_rectangles = True
+    elif architecture == "yolov3":
+        box_encoding = checkpoint.get("box_encoding", "corners")
+        model = yolov3(input_dim, anchors, num_classes, cuda=False, box_encoding=box_encoding)
+        preserve_rectangles = box_encoding == "rect"
+    else:
+        raise ValueError(f"Unsupported detector architecture: {architecture}")
+    model.load_state_dict(checkpoint["weights"])
+    return model, preserve_rectangles
 
 if __name__=="__main__":
     

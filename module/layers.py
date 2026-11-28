@@ -18,18 +18,20 @@ def _masked_loss(loss_fn, predictions, targets, mask):
         return selected.sum()
     return loss_fn(selected, targets[mask])
 
-def _symmetry_aware_corner_loss(predictions, targets):
+def _symmetry_aware_corner_losses(predictions, targets):
     if predictions.numel() == 0:
-        return predictions.sum()
+        return predictions.sum().expand(8)
     predicted_points = predictions.reshape(-1, 4, 2)
     target_points = targets.reshape(-1, 4, 2)
     variants = [target_points.roll(shift, dims=1) for shift in range(4)]
     variants += [points.flip(dims=(1,)) for points in variants]
     distances = [
-        F.smooth_l1_loss(predicted_points, points, reduction="none").sum(dim=(1, 2))
+        F.smooth_l1_loss(predicted_points, points, reduction="none")
         for points in variants
     ]
-    return torch.stack(distances, dim=1).min(dim=1).values.mean()
+    distances = torch.stack(distances, dim=1)
+    best = distances.sum(dim=(2, 3)).argmin(dim=1)
+    return distances[torch.arange(len(best), device=best.device), best].mean(dim=0).reshape(8)
 
 class conv_bn(nn.Module):
     def __init__(self,in_planes, planes, kernel=3, stride=1, padding=1,bias=False):
@@ -192,7 +194,8 @@ class loss_layer(nn.Module):
         predicted_corners = rectangular_corners(boxes)
         target_corners = corner_targets * anchor_sizes.repeat(1, 4)
         scale = anchor_sizes.prod(dim=-1, keepdim=True).sqrt()
-        loss_box = _symmetry_aware_corner_loss(predicted_corners / scale, target_corners / scale) * self.lambda_coors
+        loss_corners = _symmetry_aware_corner_losses(predicted_corners / scale, target_corners / scale) * self.lambda_coors
+        loss_box = loss_corners.sum()
         loss_x = _masked_loss(self.mse_loss, prediction[..., 0].sigmoid(), tx, obj_mask) * self.lambda_xy
         loss_y = _masked_loss(self.mse_loss, prediction[..., 1].sigmoid(), ty, obj_mask) * self.lambda_xy
         confidence = prediction[..., 5].sigmoid()
@@ -201,7 +204,7 @@ class loss_layer(nn.Module):
         class_targets = F.one_hot(class_targets.long(), num_classes=self.num_classes).to(dtype=fms.dtype)
         loss_cls = _masked_loss(self.class_loss, prediction[..., 6:], class_targets, obj_mask) * self.lambda_cls
         loss = loss_box + loss_x + loss_y + loss_conf + loss_cls
-        return (loss, loss_x.item(), loss_y.item(), loss_box.item(), 0., 0., 0., 0., 0., 0., 0., loss_conf.item(), loss_cls.item())
+        return (loss, loss_x.item(), loss_y.item(), *loss_corners.detach().tolist(), loss_conf.item(), loss_cls.item())
         
         
 
